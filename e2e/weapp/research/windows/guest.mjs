@@ -86,10 +86,15 @@ function systemInput(win, report) {
     const [w,h]=report.dimensions
     report.dispatch=mode
     try {
-      await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-File',join(import.meta.dirname,'pointer.ps1'),
+      const fresh=await win.snapshot()
+      if(fresh.scale!==1 || fresh.width!==w || fresh.height!==h) throw Error('geometry changed')
+      writeFileSync('frame-local.png',PNG.sync.write({width:w,height:h,data:fresh.image}))
+      const {stdout}=await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-File',join(import.meta.dirname,'pointer.ps1'),
         String(w),String(h),String(Math.round(x)),String(Math.round(y)),mode],{windowsHide:true,timeout:12000})
+      report.match=stdout.match(/offset=\d+ error=\d+ title=\w+/)?.[0]
       report.dispatch=mode+'-ok'
     } catch (error) {
+      report.match=String(error.stdout).match(/offset=\d+ error=\d+ title=\w+/)?.[0]
       report.inputError=error.code
       report.size=String(error.stdout).match(/size=\d+x\d+/)?.[0]
       report.inputLine=String(error.stderr).match(/pointer.ps1:(\d+)/)?.[1]
