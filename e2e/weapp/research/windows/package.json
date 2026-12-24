@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "name": "midscene-weapp-windows-lab",
+  "type": "module",
+  "dependencies": {
+    "@midscene/connect": "1.21.2",
+    "@midscene/core": "1.21.2",
+    "miniprogram-automator": "0.13.0",
+    "pngjs": "7.0.0",
+    "electron": "40.10.6"
+  }
+}

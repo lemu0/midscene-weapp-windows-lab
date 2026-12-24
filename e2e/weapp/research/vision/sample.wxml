@@ -1,0 +1,19 @@
+<view class="base" style="padding-top:{{pad}}px;">
+  <block wx:if="{{variant === 'modal' || variant === 'checkout'}}">
+    <button class="go" bindtap="launch">打开 {{variant}}</button>
+    <view class="under" bindtouchstart="behind">背景触摸 {{hits}} 次</view>
+    <view wx:if="{{mode}}" class="shade" catchtap="shield">
+      <view class="mock">模拟收银台 · 无交易<button class="abort" catchtap="closeMock">取消</button></view>
+    </view>
+  </block>
+  <form wx:else bindsubmit="submit">
+    <view>名称</view>
+    <input class="first" name="title" data-field="title" placeholder="填写名称" bindinput="record" bindfocus="record" bindblur="record" always-embed="{{variant === 'embed'}}" hold-keyboard="{{variant === 'hold'}}" />
+    <view>金额</view>
+    <textarea wx:if="{{variant === 'area'}}" class="second" name="amount" data-field="amount" placeholder="填写金额" bindinput="record" bindfocus="record" bindblur="record" />
+    <input wx:else class="second" name="amount" data-field="amount" type="{{variant === 'entry' ? 'digit' : 'text'}}" placeholder="填写金额" bindinput="record" bindfocus="record" bindblur="record" always-embed="{{variant === 'embed'}}" hold-keyboard="{{variant === 'hold'}}" />
+    <button class="go" form-type="submit">核验</button>
+    <view wx:if="{{variant === 'shield'}}" class="shade" catchtap="shield">已遮挡</view>
+  </form>
+  <view>{{status}}</view>
+</view>
