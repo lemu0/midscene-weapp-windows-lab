@@ -1,7 +1,5 @@
-import { setupGuest, guestImport } from './setup.mjs'
+import { setupGuest, guestImport, projectState } from './setup.mjs'
 import { inspectEntrance } from './entrance.mjs'
-import { existsSync } from 'node:fs'
-import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -55,25 +53,6 @@ function cli(command) {
   })
 }
 
-async function checkSkillCli() {
-  const cwd=dirname(process.env.WEAPP_BIN)
-  const file=['wechatide.cmd','wechatide.bat','wechatide.exe'].find(name=>existsSync(resolve(cwd,name)))
-  if (!file) return { available:false }
-  const run=async args=>{
-    const opts={cwd,windowsHide:true,timeout:15000,maxBuffer:1048576}
-    const {stdout}=await promisify(execFile)('cmd.exe',['/d','/c',file,...args],opts).catch(e=>({stdout:e.stdout??''}))
-    return stdout
-  }
-  const ver=(await run(['--help'])).match(/\bv(\d+\.\d+\.\d+)/)?.[1]
-  if(!ver)return {available:true,help:false}
-  const raw=await run(['-c','midscene-weapp','check_wechatide_status','--skill-version',ver])
-  let data
-  try { data=JSON.parse(raw) } catch { return {available:true,version:ver,readable:false} }
-  const check=data.result
-  return {available:true,version:ver,ok:data.ok===true,loginExpired:typeof check?.loginExpired==='boolean'?check.loginExpired:undefined,
-    needsToken:typeof check?.cliTokenRequired==='boolean'?check.cliTokenRequired:undefined,
-    pending:check?.status==='pending'}
-}
 let mp
 try {
   checkpoint('ide-renderer')
@@ -92,8 +71,6 @@ try {
     checkpoint('visitor-setup')
     info.setup=await setupGuest(port,list)
   }
-  checkpoint('skill-cli')
-  info.skillCli=await checkSkillCli()
   checkpoint('login')
   info.login=await cli(['islogin','--lang','en'])
   const windows=await list().catch(()=>[])
@@ -103,7 +80,6 @@ try {
   prepare(project,title,'touristappid')
   markGuest(project)
   checkpoint('simulator')
-  info.open=await cli(['open','--project',project])
   info.auto=await cli(['auto','--project',project,'--auto-port',String(autoPort)])
   if(info.setup?.projectText && info.auto.state==='SERVICE_PORT_DISABLED' && !info.setup.needsUser) {
     info.import=await guestImport(port,list,project)
@@ -130,7 +106,9 @@ try {
   info.passed=true
 } catch {
   if (info.projectWindow && !info.pageReady) {
-    info.guestForm = await guestForm(port,title,project).catch(()=>'BLOCKED')
+    checkpoint('guest-visual')
+    info.guestFrames={}
+    info.guestForm = await guestForm(port,title,project,info.guestFrames).catch(()=>'BLOCKED')
   }
   process.exitCode=1
 } finally {

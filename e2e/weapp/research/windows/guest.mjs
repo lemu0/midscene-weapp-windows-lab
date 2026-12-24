@@ -12,7 +12,7 @@ export function markGuest(project) {
     '<view wx:if="{{status === \'已核验\'}}" style="background:#bb472a;height:50px;margin:0 26px;color:white">Verified</view>')
 }
 
-export async function guestForm(port, title, project) {
+export async function guestForm(port, title, project, report) {
   const win = await connectWindow(port, title, project)
   try {
     const screen = visionScreen({
@@ -25,12 +25,24 @@ export async function guestForm(port, title, project) {
     })
     const capture = async () => PNG.sync.read(await screen.screenshot())
     let image
-    for (let i=0; i<25; i++) {
+    for (let i=0; i<45; i++) {
       image = await capture()
-      try {
-        const points = ['first','second','go'].map(name => find(image,name))
-        if (points[0].y < points[1].y && points[1].y < points[2].y) break
-      } catch {}
+      report.dimensions=[image.width,image.height]
+      const points = ['first','second','go'].map(name=>{
+        try { return find(image,name) } catch { return null }
+      })
+      if(i%10===0 || i===44 || points.every(Boolean)) {
+        const pixels=[0,0,0]
+        const palette=[[19,122,186],[167,75,128],[2,135,93]]
+        for(let k=0;k<image.data.length;k+=4) {
+          for(let j=0;j<3;j++) {
+            const [r,g,b]=palette[j]
+            if(Math.abs(image.data[k]-r)<16 && Math.abs(image.data[k+1]-g)<16 && Math.abs(image.data[k+2]-b)<16) pixels[j]++
+          }
+        }
+        report[i]={found:points.map(Boolean),pixels}
+      }
+      if(points.every(Boolean) && points[0].y < points[1].y && points[1].y < points[2].y)break
       image = null
       await wait(1000)
     }

@@ -207,3 +207,19 @@ export async function guestImport(port,list,project) {
   } catch { info.incomplete=true }
   return info
 }
+
+// Fixed flags only. Never persist the IDE text, project image or login page.
+export async function projectState(port, list, title) {
+  const pages=await list()
+  const state={windows:targetNames(pages)}
+  const target=pages.find(t=>kind(t)==='electron-project-lite.html'&&new URL(t.url).searchParams.get('projectname')===title)
+  await withWindow(port,target,async({nodes})=>{
+    const text=(await nodes()).map(name).join(' ')
+    state.entryText=/填写名称|填写金额|核验/.test(text)
+    state.loginNotice=/请登录|扫码登录|未登录/.test(text)
+    state.appIdNotice=/不存在此AppID|AppID无效|invalidappid|无效的AppID/i.test(text)
+    state.compileError=/编译失败|启动失败|加载失败|编译错误|编译异常/.test(text)
+    state.projectApproval=/信任并|确认信任|是否信任|信任此项目/.test(text)
+  })
+  return state
+}
