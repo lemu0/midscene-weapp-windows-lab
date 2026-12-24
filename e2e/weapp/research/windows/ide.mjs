@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util'
 import { execFile } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -18,7 +19,7 @@ const list = async () => {
   return (await res.json()).filter(t=>t.type==='page' && t.url.startsWith('file:'))
 }
 // Only emit fixed diagnostic codes. CLI output can contain login QR codes.
-function cli(command, init = false) {
+function cli(command) {
   return new Promise(resolve => {
     const child = execFile('cmd.exe',['/d','/c','cli.bat',...command],{
       cwd:dirname(process.env.WEAPP_BIN),timeout:40000,windowsHide:true,maxBuffer:4194304
@@ -35,10 +36,38 @@ function cli(command, init = false) {
       resolve({code:err?.code??0, state:kind??(err?.killed?'TIMEOUT':err?'FAILED':'OK'),loggedIn,prompt})
     })
     child.stdin.on('error',()=>{})
-    // Only the official CLI capability prompt on this disposable GitHub VM.
-    if (init && command[0] === 'islogin' && process.env.RUNNER_ENVIRONMENT === 'github-hosted') {
-      child.stdin.end('y\r\n')
-    } else child.stdin.end()
+    child.stdin.end()
+  })
+}
+
+async function initializePort() {
+  if (process.env.RUNNER_ENVIRONMENT !== 'github-hosted') return { skipped:true }
+  const { default: pty } = await import('node-pty')
+  return new Promise(resolve => {
+    const terminal = pty.spawn('cmd.exe', ['/d', '/c', 'cli.bat', 'islogin', '--lang', 'en'], {
+      cwd:dirname(process.env.WEAPP_BIN), cols:220, rows:36, useConpty:true
+    })
+    let output = ''
+    let confirmed = false
+    const timer = setTimeout(() => terminal.kill(), 40000)
+    terminal.onData(chunk=>{
+      output = (output+chunk).slice(-65536)
+      const plain = stripVTControlCharacters(output).replace(/\s+/g,' ')
+      if (!confirmed && /IDE service port disabled/i.test(plain) &&
+          /enter y to confirm enabling CLI capability/i.test(plain)) {
+        confirmed = true
+        terminal.write('y\r')
+      }
+    })
+    terminal.onExit(({exitCode})=>{
+      clearTimeout(timer)
+      const plain = stripVTControlCharacters(output)
+      resolve({
+        code:exitCode, confirmed, servicePrompt:/service port disabled/i.test(plain),
+        listening:/listening on|server has started/i.test(plain),
+        loggedIn:plain.match(/["']?(?:login|islogin)["']?\s*:\s*(true|false)/i)?.[1]
+      })
+    })
   })
 }
 let mp
@@ -52,10 +81,15 @@ try {
   if(!info.renderers) throw Error('No IDE renderer')
   info.stage='cli'
   info.cli=await cli(['--help'])
-  info.initialize=await cli(['islogin','--lang','en'],true)
-  await wait(3500)
+  info.stage='initialize-service'
+  info.initialize=await initializePort()
+  await wait(6000)
+  info.stage='login'
   info.login=await cli(['islogin','--lang','en'])
-  info.loginPage=(await list()).some(t=>/login/i.test(new URL(t.url).pathname))
+  const windows=await list().catch(()=>[])
+  info.loginPage=windows.some(t=>/login/i.test(new URL(t.url).pathname))
+  info.windowKinds=windows.map(t=>new URL(t.url).pathname.split('/').at(-1))
+    .filter(name=>/^(?:electron-)?[a-z-]+\.html$/.test(name))
   prepare(project,title,'touristappid')
   markGuest(project)
   info.stage='simulator'
