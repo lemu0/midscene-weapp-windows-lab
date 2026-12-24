@@ -1,4 +1,4 @@
-import { setupGuest } from './setup.mjs'
+import { setupGuest, guestImport } from './setup.mjs'
 import { inspectEntrance } from './entrance.mjs'
 import { existsSync } from 'node:fs'
 import { promisify } from 'node:util'
@@ -105,6 +105,9 @@ try {
   checkpoint('simulator')
   info.open=await cli(['open','--project',project])
   info.auto=await cli(['auto','--project',project,'--auto-port',String(autoPort)])
+  if(info.setup?.projectText && info.auto.state==='SERVICE_PORT_DISABLED' && !info.setup.needsUser) {
+    info.import=await guestImport(port,list,project)
+  }
   for(let i=0;i<12;i++) {
     info.projectWindow=(await list()).some(t=>new URL(t.url).searchParams.get('projectname')===title)
     if(info.projectWindow)break

@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 
 // Setup on the short-lived hosted VM only. No selectors or accessibility
@@ -45,6 +47,17 @@ async function withWindow(port, target, fn) {
 
 const name=n=>String(n.name?.value??'').replace(/\s+/g,'').trim()
 const guest=/^(?:游客模式|访客模式|游客登录|使用游客模式|以游客身份登录|guestmode|guestlogin|loginasguest)$/i
+const hints = ui => [...new Set(ui.map(name).filter(x=>/^(?:小程序|设置|安全|安全设置|通用|通用设置|服务端口|端口|导入|导入项目|新建|项目目录|项目名称|目录|项目管理|本地项目|打开|选择|扫码登录|登录|确定|取消|项目|游客模式|同意|开发者工具|基础设置|安全与隐私|外观设置|开发者工具设置|偏好设置|详情|设置中心|设置与帮助|Settings|Security|General|Import|Open|Project|ServicePort)$/i.test(x)))]
+async function settingsShortcut(){
+  const command = `$ErrorActionPreference='Stop'
+    Add-Type -AssemblyName System.Windows.Forms
+    $wsh = New-Object -ComObject WScript.Shell
+    $app = @(Get-Process | Where-Object { $_.Path -eq $env:WEAPP_BIN -and $_.MainWindowHandle -ne 0 })
+    if ($app.Count -ne 1 -or !$wsh.AppActivate([int]$app[0].Id)) { exit 2 }
+    Start-Sleep -Milliseconds 400
+    [System.Windows.Forms.SendKeys]::SendWait('^,')`
+  return promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{windowsHide:true,timeout:12000}).then(()=>true,()=>false)
+}
 const security=/^(安全|安全设置|security|securitysettings)$/i
 const service=/^(服务端口|serviceport|服务端口开关)$/i
 const blocked=nodes=>nodes.some(n=>/^(同意|同意并继续|接受协议|允许授权|agree|accept|allow)$/i.test(name(n)))
@@ -78,10 +91,13 @@ export async function setupGuest(port,list) {
     const main=pages.find(t=>/^electron-(entrance|home|main|project-list|projects)\.html$/.test(kind(t)))
     await withWindow(port,main,async({send,nodes})=>{
       const ui=await nodes()
+      state.entranceLabels=hints(ui)
       state.projectText=ui.some(n=>/^(导入|新建|导入项目|项目管理|小程序|import|newproject)$/i.test(name(n)))
       if(blocked(ui)){state.needsUser=true;return}
       if(ui.some(n=>guest.test(name(n))) && !state.projectText)return
       state.settingsShortcut=true
+      state.nativeShortcut=await settingsShortcut()
+      if(state.nativeShortcut)return
       for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{
         type,key:',',code:'Comma',modifiers:2,windowsVirtualKeyCode:188,nativeVirtualKeyCode:188
       })
@@ -90,11 +106,12 @@ export async function setupGuest(port,list) {
     await wait(2500)
     const opened=await list()
     state.afterShortcut=targetNames(opened)
-    const settings=opened.find(t=>/^electron-(settings?|preferences?)\.html$/.test(kind(t)))??main
+    const settings=opened.find(t=>/setting|preference/i.test(kind(t)))??main
     await withWindow(port,settings,async({nodes,box,click})=>{
       let ui=await nodes()
       if(blocked(ui)){state.needsUser=true;return}
       const tabs=ui.filter(n=>security.test(name(n)))
+      state.settingsLabels=hints(ui)
       state.securityTabs=tabs.length
       if(tabs.length===1){
         const tab=await box(tabs[0])
@@ -105,6 +122,7 @@ export async function setupGuest(port,list) {
       state.serviceLabel=ui.some(n=>service.test(name(n)))
       const switches=ui.filter(n=>['switch','checkbox'].includes(n.role?.value))
       state.toggles=switches.length
+      state.tabLabels=hints(ui)
       const approved=switches.filter(n=>service.test(name(n)) && n.properties?.some(p=>p.name==='checked' && p.value.value==='false'))
       if(approved.length!==1 || blocked(ui))return
       const point=await box(approved[0])
@@ -114,4 +132,50 @@ export async function setupGuest(port,list) {
     })
   } catch { state.incomplete=true }
   return state
+}
+
+export async function guestImport(port,list,project) {
+  if(process.env.RUNNER_ENVIRONMENT!=='github-hosted') return {skipped:true}
+  const info={}
+  try {
+    const pages = await list()
+    if(pages.some(p=>/setting|preference/i.test(kind(p))))return {settingsOpen:true}
+    const entry=pages.find(p=>kind(p)==='electron-entrance.html')
+    await withWindow(port,entry,async({nodes,send,box,click})=>{
+      const ui=await nodes()
+      if(blocked(ui))return
+      const points=[]
+      for(const n of ui.filter(n=>/^(导入|导入项目|Import)$/i.test(name(n)))) {
+        const b=await box(n)
+        if(b && b.width>0 && b.width<180 && b.height<65)points.push(b)
+      }
+      info.importTargets=points.length
+      if(!points.length||points.some(p=>Math.abs(p.x-points[0].x)>8||Math.abs(p.y-points[0].y)>8))return
+      await click(points[0])
+      await wait(1200)
+      let page=await nodes()
+      info.labels=hints(page)
+      const fields=page.filter(n=>n.role.value==='textbox')
+      info.textboxes=fields.length
+      if(blocked(page))return
+      const dirs=fields.filter(n=>/^(?:目录|项目目录|项目路径|ProjectDirectory|Directory)$/i.test(name(n)))
+      if(dirs.length!==1)return
+      const dir=await box(dirs[0])
+      if(!dir)return
+      await click(dir)
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65})
+      await send('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65})
+      await send('Input.insertText',{text:project})
+      await wait(1800)
+      page=await nodes()
+      info.pathEntered=page.some(n=>n.role.value==='textbox'&&n.value?.value===project)
+      if(!info.pathEntered||blocked(page))return
+      const ok=page.filter(n=>n.role.value==='button'&&/^(导入|Import)$/i.test(name(n)))
+      if(ok.length!==1)return
+      const button=await box(ok[0])
+      if(button) {await click(button);info.importClicked=true}
+    })
+    info.windows=targetNames(await list())
+  } catch { info.incomplete=true }
+  return info
 }
