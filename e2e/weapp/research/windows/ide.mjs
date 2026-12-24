@@ -109,8 +109,13 @@ try {
     checkpoint('guest-visual')
     info.guestFrames={}
     info.guestForm = await guestForm(port,title,project,info.guestFrames).catch(()=>'BLOCKED')
+    if (info.guestForm==='VISUAL_VERIFIED') {
+      info.stage='guest-verified'
+      info.passed=true
+      info.automatorConnected=false
+    } else info.windowState = await projectState(port,list,title).catch(()=>({unavailable:true}))
   }
-  process.exitCode=1
+  if (!info.passed) process.exitCode=1
 } finally {
   record('wechat',info)
   await mp?.disconnect()

@@ -1,64 +1,158 @@
-import { appendFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { PNG } from 'pngjs'
+import { RemoteDevice } from '@midscene/connect'
+import { serveScreen } from '../../device.mjs'
 import { connectWindow, visionScreen } from '../vision/host.mjs'
-import { find } from '../vision/recognize.mjs'
 
-// Some IDE builds display a guest project even when cli auto refuses its AppID.
-// Only the fixture shows this colour after its own submit callback validates both values.
+// Guest builds may render despite the official automation endpoint rejecting the AppID.
+// The only feedback channel here is the rendered test page.
 export function markGuest(project) {
-  appendFileSync(join(project, 'pages/entry.wxml'),
-    '<view wx:if="{{status === \'已核验\'}}" style="background:#bb472a;height:50px;margin:0 26px;color:white">Verified</view>')
+  const base = join(project,'pages/entry')
+  const js = readFileSync(base+'.js','utf8')
+    .replace('onLoad({ run, pad }) {',`onLoad({ run, pad, reverse }) {
+      this.reverse = reverse === '1'
+      this.guest = !run`)
+    .replace('  record(e) {',`  next() {
+      if (this.data.receipt !== 'ok') return
+      if (this.reverse) this.setData({variant:'modal',status:'',receipt:''})
+      else wx.redirectTo({url:'/pages/entry?reverse=1'})
+    },
+    record(e) {`)
+    .replace("    this.data.events.push(['submit'",`    if (this.guest) {
+      const fields = this.reverse ? ['amount','title'] : ['title','amount']
+      const expected = fields.map(f => ['focus','input','blur'].map(k=>k+' '+f).join('|')).join('|')
+      const sequence = this.data.events.map(e=>e[0]+' '+e[1]).join('|')
+      this.setData({receipt:valid && sequence===expected ? 'ok' : valid ? 'partial' : 'invalid'})
+    }
+    this.data.events.push(['submit'`)
+    .replace('this.setData({ hits: this.data.hits + 1 })',`this.setData({hits:this.data.hits+1,receipt:this.data.hits===0 && this.data.status==='cancelled' ? 'control' : 'unexpected'})`)
+    .replace('this.setData({ status })',`this.setData({status,receipt:this.data.hits===0 ? status : 'unexpected'})`)
+  writeFileSync(base+'.js',js)
+  const wxml=readFileSync(base+'.wxml','utf8').replace('    <view class="under"', '    <view class="under" style="height:290px"')
+  const markers = {ok:'#bb472a',partial:'#a000d1',invalid:'#ff9600',confirmed:'#6850cb',cancelled:'#12899c',control:'#cc2055'}
+  writeFileSync(base+'.wxml', wxml+Object.entries(markers).map(([key,color])=>
+    `<view wx:if="{{receipt === '${key}'}}" style="background:${color};height:48px;margin:4px 26px;color:white" bindtap="next">${key}</view>`).join('\n'))
 }
 
-export async function guestForm(port, title, project, report) {
-  const win = await connectWindow(port, title, project)
+const colors = {first:[19,122,186],second:[167,75,128],go:[2,135,93],ok:[187,71,42],partial:[160,0,209],
+  invalid:[255,150,0],confirmed:[104,80,203],cancelled:[18,137,156],control:[204,32,85]}
+function marker({width,height,data},key) {
+  const [r,g,b]=colors[key]
+  // Find the two horizontal edges of a thin outline, or a filled band.
+  let top, bottom, left=width, right=0
+  for(let y=Math.floor(height*.12);y<height*.94;y++) {
+    let count=0, start=width, end=0
+    for(let x=0;x<width;x++) {
+      const i=4*(y*width+x)
+      if(Math.abs(data[i]-r)>18 || Math.abs(data[i+1]-g)>16 || Math.abs(data[i+2]-b)>16) continue
+      count++; start=Math.min(start,x);end=x
+    }
+    if(count<width*.18)continue
+    if(top===undefined)top=y
+    bottom=y
+    left=Math.min(left,start)
+    right=Math.max(right,end)
+  }
+  if(top===undefined || bottom-top<10 || bottom-top>height*.18 || right-left<width*.25)return null
+  return {x:Math.round((left+right)/2),y:Math.round((top+bottom)/2),width:right-left}
+}
+function dialog(img,button) {
+  const {width,height,data}=img
+  if(marker(img,'go'))return null
+  const x=button.x, radius=Math.round(button.width*.33)
+  let top,bottom
+  for(let y=Math.round(height*.22);y<height*.8;y++){
+    let white=0
+    for(let j=x-radius;j<=x+radius;j++){
+      const i=4*(y*width+j)
+      if(Math.min(data[i],data[i+1],data[i+2])>=236)white++
+    }
+    if(white<radius*1.35)continue
+    if(top===undefined)top=y
+    bottom=y
+  }
+  if(top===undefined||bottom-top<button.width*.27||bottom-top>button.width*.8||top<=button.y)return null
+  return {x,y:Math.round(bottom-(bottom-top)*.15)}
+}
+export async function guestForm(port,title,project,report) {
+  const win=await connectWindow(port,title,project)
+  let service, remote
   try {
-    const screen = visionScreen({
-      host: win,
-      check: async () => {}, // snapshot rechecks the exact project URL and target ID
-      capture: async () => {
-        const image = await win.snapshot()
-        return PNG.sync.write({width:image.width, height:image.height, data:image.image})
+    const screen=visionScreen({
+      host:win,check:async()=>{}, // snapshot checks both the exact project and the target ID
+      capture:async()=>{
+        const image=await win.snapshot()
+        return PNG.sync.write({width:image.width,height:image.height,data:image.image})
       }
     })
-    const capture = async () => PNG.sync.read(await screen.screenshot())
-    let image
-    for (let i=0; i<45; i++) {
-      image = await capture()
-      report.dimensions=[image.width,image.height]
-      const points = ['first','second','go'].map(name=>{
-        try { return find(image,name) } catch { return null }
-      })
-      if(i%10===0 || i===44 || points.every(Boolean)) {
-        const pixels=[0,0,0]
-        const palette=[[19,122,186],[167,75,128],[2,135,93]]
-        for(let k=0;k<image.data.length;k+=4) {
-          for(let j=0;j<3;j++) {
-            const [r,g,b]=palette[j]
-            if(Math.abs(image.data[k]-r)<16 && Math.abs(image.data[k+1]-g)<16 && Math.abs(image.data[k+2]-b)<16) pixels[j]++
-          }
-        }
-        report[i]={found:points.map(Boolean),pixels}
+    service=await serveScreen(screen)
+    remote=await RemoteDevice.connect(service)
+    const capture=async()=>{
+      const {screenshot}=await remote.captureScreenshotWithSize()
+      return PNG.sync.read(Buffer.from(screenshot.split(',').at(-1),'base64'))
+    }
+    const tap=({x,y})=>remote.inputPrimitives.pointer.tap({x,y})
+    const fill=remote.actionSpace().find(a=>a.name==='Fill')
+    const until=async (detect,seconds=7)=>{
+      const end=Date.now()+seconds*1000
+      do {
+        const img=await capture()
+        const target=detect(img)
+        if(target)return target
+        await wait(450)
+      } while(Date.now()<end)
+      throw Error('No matching frame')
+    }
+    report.passed=[]
+    for(const reverse of [false,true]){
+      report.step=reverse?'reverse':'forward'
+      let frame=await until(img=>{
+        report.dimensions=[img.width,img.height]
+        const [a,b,c]=['first','second','go'].map(k=>marker(img,k))
+        report.form=[a,b,c]
+        return a && b && c && a.y<b.y && b.y<c.y && !marker(img,'ok') && img
+      },reverse?10:55)
+      const fields=[['first','工资收入'],['second','123.45']]
+      if(reverse)fields.reverse()
+      for(const [key,value] of fields){
+        const {x,y}=marker(frame,key)
+        await fill.call({field:{center:[x,y],rect:{left:x-1,top:y-1,width:2,height:2}},value})
+        frame=await capture()
       }
-      if(points.every(Boolean) && points[0].y < points[1].y && points[1].y < points[2].y)break
-      image = null
-      await wait(1000)
+      await tap(marker(frame,'go'))
+      const next=await until(img=>{
+        report.receipt=['ok','partial','invalid'].find(k=>marker(img,k))
+        return report.receipt==='ok' && marker(img,'ok')
+      })
+      report.passed.push(report.step)
+      await tap(next)
     }
-    if (!image) return 'NO_TEST_FORM'
-    const success = frame => {
-      try { return find(frame, 'cancel').y > find(frame, 'go').y }
-      catch { return false }
+    let background
+    for(const variant of ['confirmed','cancelled']){
+      report.step=variant
+      const go=await until(img=>!marker(img,'first') && marker(img,'go'))
+      await tap(go)
+      const locate=img=>dialog(img,go)
+      const popup=await until(locate)
+      report.modal=popup
+      background={x:go.x,y:Math.round(go.y+go.width*.22)}
+      if(background.y>=popup.y-go.width*.55)throw Error('Ambiguous backdrop')
+      await tap(background)
+      const center=await until(locate)
+      await tap({x:Math.round(center.x+go.width*(variant==='confirmed'?.23:-.23)),y:center.y})
+      await until(img=>marker(img,variant))
+      report.passed.push(variant)
     }
-    if (success(image)) return 'STALE_FORM'
-    for (const [name,value] of [['first','工资收入'],['second','123.45']]) {
-      const { x, y } = find(image, name)
-      await screen.actions.Fill.call({field:{center:[x,y]},value})
-      image = await capture()
-    }
-    await screen.actions.tap(find(image,'go'))
-    await wait(900)
-    return success(await capture()) ? 'SUBMIT_VERIFIED' : 'NO_SUCCESS_MARKER'
-  } finally { win.close() }
+    report.step='uncovered'
+    await tap(background)
+    await until(img=>marker(img,'control'))
+    report.passed.push(report.step)
+    return 'VISUAL_VERIFIED'
+  } finally {
+    win.close()
+    try { await remote?.destroy() }
+    finally { await service?.close() }
+  }
 }
