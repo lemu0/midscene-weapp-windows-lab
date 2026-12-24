@@ -9,7 +9,7 @@ const files = [
   'e2e/weapp/device.mjs', 'e2e/weapp/wechatide.mjs',
   ...['fixture.mjs', 'host.mjs', 'recognize.mjs', 'register.mjs', 'run.mjs',
     'sample.js', 'sample.wxml', 'sample.wxss'].map(name => 'e2e/weapp/research/vision/' + name),
-  ...['control.mjs', 'entrance.mjs', 'guest.mjs', 'ide.ps1', 'ide.mjs', 'report.mjs', 'package.json', 'package-lock.json']
+  ...['control.mjs', 'entrance.mjs', 'setup.mjs', 'guest.mjs', 'ide.ps1', 'ide.mjs', 'report.mjs', 'package.json', 'package-lock.json']
     .map(name => dir + '/' + name)
 ]
 if (publish) files.push('.github/workflows/weapp-windows.yml', dir + '/stage.mjs', dir + '/README.md')

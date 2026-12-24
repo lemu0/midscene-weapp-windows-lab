@@ -1,3 +1,4 @@
+import { setupGuest } from './setup.mjs'
 import { inspectEntrance } from './entrance.mjs'
 import { existsSync } from 'node:fs'
 import { promisify } from 'node:util'
@@ -87,6 +88,10 @@ try {
   await wait(6000)
   checkpoint('entrance')
   info.entrance=await inspectEntrance(port,await list())
+  if (info.entrance.guestText) {
+    checkpoint('visitor-setup')
+    info.setup=await setupGuest(port,list)
+  }
   checkpoint('skill-cli')
   info.skillCli=await checkSkillCli()
   checkpoint('login')
