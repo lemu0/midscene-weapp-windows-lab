@@ -2,7 +2,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { PNG } from 'pngjs'
 import { locatePhone, verifyPixels } from './register.mjs'
 
-export async function connectWindow(port, title, project) {
+export async function connectWindow(port, title, project, options = {}) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || !/^vision-[a-z0-9-]+$/.test(title)) {
     throw Error('仅允许本机校准窗口')
   }
@@ -51,6 +51,11 @@ export async function connectWindow(port, title, project) {
     socket.send(JSON.stringify({ id, method, params }))
   })
   return {
+    async activate() {
+      if (await identify() !== id) throw Error('窗口被替换')
+      await send('Page.bringToFront')
+      await wait(500)
+    },
     async snapshot() {
       if (await identify() !== id) throw Error('窗口被替换')
       const { cssLayoutViewport: layout } = await send('Page.getLayoutMetrics')
@@ -66,6 +71,17 @@ export async function connectWindow(port, title, project) {
       const dispatch = type => send('Input.dispatchMouseEvent', {
         type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1
       })
+      if (options.directClick) {
+        // Schedule release even if Chromium delays the press acknowledgement.
+        const action = async type => {
+          options.onDispatch?.(type)
+          await dispatch(type)
+          options.onDispatch?.(type + 'Ack')
+        }
+        await Promise.all([action('mousePressed'), wait(85).then(() => action('mouseReleased'))])
+        options.onDispatch?.('complete')
+        return
+      }
       await dispatch('mouseMoved')
       await dispatch('mousePressed')
       try { await wait(85) }

@@ -77,9 +77,10 @@ function dialog(img,button) {
   return {x,y:Math.round(bottom-(bottom-top)*.15)}
 }
 export async function guestForm(port,title,project,report) {
-  const win=await connectWindow(port,title,project)
+  const win=await connectWindow(port,title,project,{directClick:true,onDispatch:phase=>{report.dispatch=phase}})
   let service, remote
   try {
+    await win.activate()
     const screen=visionScreen({
       host:win,check:async()=>{}, // snapshot checks both the exact project and the target ID
       capture:async()=>{
@@ -116,11 +117,18 @@ export async function guestForm(port,title,project,report) {
       },reverse?10:55)
       const fields=[['first','工资收入'],['second','123.45']]
       if(reverse)fields.reverse()
+      if (!reverse) {
+        await wait(6000)
+        await win.activate()
+        frame=await capture()
+      }
       for(const [key,value] of fields){
+        report.action=key
         const {x,y}=marker(frame,key)
         await fill.call({field:{center:[x,y],rect:{left:x-1,top:y-1,width:2,height:2}},value})
         frame=await capture()
       }
+      report.action='submit'
       await tap(marker(frame,'go'))
       const next=await until(img=>{
         report.receipt=['ok','partial','invalid'].find(k=>marker(img,k))

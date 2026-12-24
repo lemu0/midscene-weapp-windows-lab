@@ -148,6 +148,11 @@ export async function setupGuest(port,list) {
       await wait(1300)
       const toggled=(await nodes()).filter(n=>['switch','checkbox'].includes(n.role?.value))
       state.checkedAfter=toggled.map(n=>n.properties?.find(p=>p.name==='checked')?.value.value)
+      if (state.checkedAfter.includes('true') && !blocked(await nodes())) {
+        await send('Page.close').catch(()=>{})
+        await wait(1000)
+        state.settingsClosed=!(await list()).some(t=>kind(t)==='electron-setting.html')
+      }
     })
   } catch { state.incomplete=true }
   return state
