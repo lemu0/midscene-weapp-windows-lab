@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -76,15 +78,44 @@ function dialog(img,button) {
   if(top===undefined||bottom-top<button.width*.27||bottom-top>button.width*.8||top<=button.y)return null
   return {x,y:Math.round(bottom-(bottom-top)*.15)}
 }
+function systemInput(win, report) {
+  if(process.env.RUNNER_ENVIRONMENT!=='github-hosted' || process.platform!=='win32') throw Error('Hosted Windows only')
+  let point
+  async function invoke(mode){
+    const {x,y}=point
+    const [w,h]=report.dimensions
+    report.dispatch=mode
+    try {
+      await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-File',join(import.meta.dirname,'pointer.ps1'),
+        String(w),String(h),String(Math.round(x)),String(Math.round(y)),mode],{windowsHide:true,timeout:12000})
+      report.dispatch=mode+'-ok'
+    } catch (error) {
+      report.inputError=error.code
+      report.size=String(error.stdout).match(/size=\d+x\d+/)?.[0]
+      report.inputLine=String(error.stderr).match(/pointer.ps1:(\d+)/)?.[1]
+      throw Error('Windows test input stopped')
+    }
+  }
+  return {
+    snapshot:()=>win.snapshot(),
+    async click(x,y){point={x,y};await invoke('click')},
+    async insert(text){
+      if(text!=='工资收入' && text!=='123.45') throw Error('Fixture input only')
+      await invoke(text==='工资收入'?'title':'amount')
+    }
+  }
+}
+
 export async function guestForm(port,title,project,report) {
   const win=await connectWindow(port,title,project,{directClick:true,onDispatch:phase=>{report.dispatch=phase}})
   let service, remote
   try {
     await win.activate()
     const screen=visionScreen({
-      host:win,check:async()=>{}, // snapshot checks both the exact project and the target ID
+      host:systemInput(win,report),check:async()=>{}, // snapshot checks both the exact project and the target ID
       capture:async()=>{
         const image=await win.snapshot()
+        report.dimensions=[image.width/image.scale,image.height/image.scale]
         return PNG.sync.write({width:image.width,height:image.height,data:image.image})
       }
     })
@@ -110,7 +141,7 @@ export async function guestForm(port,title,project,report) {
     for(const reverse of [false,true]){
       report.step=reverse?'reverse':'forward'
       let frame=await until(img=>{
-        report.dimensions=[img.width,img.height]
+
         const [a,b,c]=['first','second','go'].map(k=>marker(img,k))
         report.form=[a,b,c]
         return a && b && c && a.y<b.y && b.y<c.y && !marker(img,'ok') && img

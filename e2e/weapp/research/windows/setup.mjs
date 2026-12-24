@@ -107,7 +107,7 @@ export async function setupGuest(port,list) {
     const opened=await list()
     state.afterShortcut=targetNames(opened)
     const settings=opened.find(t=>/setting|preference/i.test(kind(t)))??main
-    await withWindow(port,settings,async({nodes,box,click})=>{
+    await withWindow(port,settings,async({nodes,box,click,send})=>{
       let ui=await nodes()
       if(blocked(ui)){state.needsUser=true;return}
       const tabs=ui.filter(n=>security.test(name(n)))
