@@ -123,12 +123,31 @@ export async function setupGuest(port,list) {
       const switches=ui.filter(n=>['switch','checkbox'].includes(n.role?.value))
       state.toggles=switches.length
       state.tabLabels=hints(ui)
-      const approved=switches.filter(n=>service.test(name(n)) && n.properties?.some(p=>p.name==='checked' && p.value.value==='false'))
-      if(approved.length!==1 || blocked(ui))return
-      const point=await box(approved[0])
-      if(!point || point.width>220 || point.height>65 || point.width<1)return
+      if(!state.serviceLabel || blocked(ui) || kind(settings)!=='electron-setting.html')return
+      const labels=[]
+      for(const n of ui.filter(n=>service.test(name(n)))) {
+        const rect=await box(n)
+        if(rect && rect.width>0 && rect.width<160 && rect.height>0 && rect.height<60)labels.push(rect)
+      }
+      const options=[]
+      for(const n of switches) {
+        const rect=await box(n)
+        const prop=key=>n.properties?.find(p=>p.name===key)?.value.value
+        options.push({rect,checked:String(prop('checked')),disabled:String(prop('disabled'))==='true',named:service.test(name(n))})
+      }
+      state.labels=labels
+      state.switches=options
+      const aligned=options.filter(({rect,named}) => rect && (named || labels.some(t=>
+        Math.abs(t.y-rect.y)<=13 && Math.abs(t.x-rect.x)<540)))
+      if(aligned.length!==1)return
+      const selected=aligned[0]
+      const point=selected.rect
+      if(selected.checked!=='false'||selected.disabled||point.width>220||point.height>65||point.width<1||point.height<1)return
       await click(point)
       state.serviceClick=true
+      await wait(1300)
+      const toggled=(await nodes()).filter(n=>['switch','checkbox'].includes(n.role?.value))
+      state.checkedAfter=toggled.map(n=>n.properties?.find(p=>p.name==='checked')?.value.value)
     })
   } catch { state.incomplete=true }
   return state
@@ -138,7 +157,16 @@ export async function guestImport(port,list,project) {
   if(process.env.RUNNER_ENVIRONMENT!=='github-hosted') return {skipped:true}
   const info={}
   try {
-    const pages = await list()
+    let pages = await list()
+    const settings=pages.find(p=>kind(p)==='electron-setting.html')
+    if(settings) {
+      await withWindow(port,settings,async({nodes,send})=>{
+        const ui=await nodes()
+        if (!blocked(ui) && ui.some(n=>service.test(name(n)))) await send('Page.close').catch(()=>{})
+      })
+      await wait(1200)
+      pages=await list()
+    }
     if(pages.some(p=>/setting|preference/i.test(kind(p))))return {settingsOpen:true}
     const entry=pages.find(p=>kind(p)==='electron-entrance.html')
     await withWindow(port,entry,async({nodes,send,box,click})=>{
