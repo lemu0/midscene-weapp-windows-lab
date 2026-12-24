@@ -36,14 +36,14 @@ const fs = require('fs')
 app.setPath('userData', require('path').join(__dirname, 'profile'))
 let win
 app.whenReady().then(async()=>{
-  win = new BrowserWindow({width:420,height:800,show:false,webPreferences:{sandbox:true,contextIsolation:true}})
+  win = new BrowserWindow({width:420,height:800,show:true,autoHideMenuBar:true,webPreferences:{backgroundThrottling:false,sandbox:true,contextIsolation:true}})
   win.on('page-title-updated', (_, title)=>{ if(title==='verified') fs.writeFileSync(__dirname+'/verified','ok') })
   await win.loadFile(__dirname+'/electron-project-lite.html',{query:{projectname:'vision-electron-control',projectpath:__dirname}})
 })
 setTimeout(()=>app.exit(1),75000)`)
 const child = spawn(electron, ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port='+port,
   '--disable-gpu', '--force-device-scale-factor=1', dir+'/main.cjs'], { stdio: 'ignore' })
-const info = { type: 'electron-only', passed: false }
+const info = { type: 'electron-only', visible: true, passed: false }
 let host, service, remote
 try {
   info.stage = 'launch'

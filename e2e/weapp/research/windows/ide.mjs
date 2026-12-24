@@ -18,21 +18,27 @@ const list = async () => {
   return (await res.json()).filter(t=>t.type==='page' && t.url.startsWith('file:'))
 }
 // Only emit fixed diagnostic codes. CLI output can contain login QR codes.
-function cli(command) {
+function cli(command, init = false) {
   return new Promise(resolve => {
-    execFile('cmd.exe',['/d','/c','cli.bat',...command],{
+    const child = execFile('cmd.exe',['/d','/c','cli.bat',...command],{
       cwd:dirname(process.env.WEAPP_BIN),timeout:40000,windowsHide:true,maxBuffer:4194304
     },(err,stdout,stderr)=>{
       const s=stdout+'\n'+stderr
-      const loggedIn=s.match(/["']?(?:login|islogin)["']?\s*:\s*(true|false)/i)?.[1]
+      const loggedIn=s.match(/["']?(?:login|islogin|isloggedin)["']?\s*:\s*(true|false)/i)?.[1]
       const kind = [
         [/service port.*(disabled|not enabled|not open)|端口.*未开启|开启.*端口|open.*service port/i,'SERVICE_PORT_DISABLED'],
         [/not log(ged)?[ -]?in|login required|未登录|请.*登录|扫码登录|LOGIN_ERROR/i,'LOGIN_REQUIRED'],
         [/APPID_ERROR|不存在此 AppID|invalid appid/i,'INVALID_APPID'],
         [/token.*required|unauthorized|无权限|未授权/i,'AUTH_REQUIRED']
       ].find(([re])=>re.test(s))?.[1]
-      resolve({code:err?.code??0, state:kind??(err?.killed?'TIMEOUT':err?'FAILED':'OK'),loggedIn})
+      const prompt = /enter y to confirm|输入\s*y\s*以确认/i.test(s)
+      resolve({code:err?.code??0, state:kind??(err?.killed?'TIMEOUT':err?'FAILED':'OK'),loggedIn,prompt})
     })
+    child.stdin.on('error',()=>{})
+    // Only the official CLI capability prompt on this disposable GitHub VM.
+    if (init && command[0] === 'islogin' && process.env.RUNNER_ENVIRONMENT === 'github-hosted') {
+      child.stdin.end('y\r\n')
+    } else child.stdin.end()
   })
 }
 let mp
@@ -46,7 +52,10 @@ try {
   if(!info.renderers) throw Error('No IDE renderer')
   info.stage='cli'
   info.cli=await cli(['--help'])
-  info.login=await cli(['islogin'])
+  info.initialize=await cli(['islogin','--lang','en'],true)
+  await wait(3500)
+  info.login=await cli(['islogin','--lang','en'])
+  info.loginPage=(await list()).some(t=>/login/i.test(new URL(t.url).pathname))
   prepare(project,title,'touristappid')
   markGuest(project)
   info.stage='simulator'
